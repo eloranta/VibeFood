@@ -24,8 +24,6 @@ public:
 
     bool openDatabase();
     bool createTables();
-    void addItem(const QString &food, const QString &ingredient, const QString &amount);
-    void seedDataIfEmpty();
     void setupModelAndView();
     void setIngredientFilterForFood(int foodId);
     void addFood();

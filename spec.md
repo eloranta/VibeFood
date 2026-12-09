@@ -4,7 +4,7 @@
 
 VibeFood is a single-window desktop application for keeping a personal collection of
 foods (dishes), the ingredients each food needs, and a free-text recipe per food.
-Data is stored locally in an SQLite database. The seed data is in Finnish.
+Data is stored locally in an SQLite database. New databases start empty.
 
 **Main function:** the user sees a list of all ingredients, selects the ones they have,
 and the app shows the foods that can be made with them, together with their recipes
@@ -74,12 +74,10 @@ Makes the view editable:
 2. Renames the matching ingredient in `ingredients` from `ingredient_name`.
 3. Updates `food_ingredients.amount` for the matching food/ingredient pair.
 
-### 2.3 Seed data
+### 2.3 Initial data
 
-If `food_ingredients` is empty at startup, the database is populated with a starter set
-of foods and ingredients (e.g. Tortilla, Lohikeitto, Paistettu maksa, Spagetti Bolognese,
-Graavilohi, Hampurilainen, Sienipannu, Lohi nigiri, Makaronilaatikko, Ribsit, Nyhtöpossu).
-Seeding uses `INSERT OR IGNORE`, so repeated names are reused rather than duplicated.
+New databases contain no foods or ingredients. Users add their own data through the
+Manage foods tab. Existing database contents are preserved.
 
 ## 3. User interface
 
