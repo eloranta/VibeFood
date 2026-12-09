@@ -5,6 +5,11 @@
 #include <QSqlDatabase>
 #include <QSqlTableModel>
 
+class QTabWidget;
+class QLineEdit;
+class QListWidget;
+class QTextEdit;
+
 QT_BEGIN_NAMESPACE
 namespace Ui { class MainWindow; }
 QT_END_NAMESPACE
@@ -28,11 +33,25 @@ public:
     void addIngredient();
     void deleteIngredient();
 
+    // Find foods tab (main function)
+    void setupFindTab();
+    void reloadFindIngredients();
+    void updateMatchingFoods();
+    void showSelectedFoodRecipe();
+
 private:
+    QTabWidget *tabs = nullptr;
+    QWidget *findTab = nullptr;
+    QLineEdit *findFilter = nullptr;
+    QListWidget *findIngredientList = nullptr;
+    QListWidget *findFoodList = nullptr;
+    QTextEdit *findRecipeView = nullptr;
+    bool updatingFindIngredients = false;
+
     Ui::MainWindow *ui;
     QSqlDatabase db;
-    QSqlTableModel *foodModel;
-    QSqlTableModel *ingredientModel;
+    QSqlTableModel *foodModel = nullptr;
+    QSqlTableModel *ingredientModel = nullptr;
     bool updatingRecipeText = false;
 };
 

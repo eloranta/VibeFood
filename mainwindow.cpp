@@ -11,6 +11,18 @@
 #include <QHeaderView>
 #include <QItemSelectionModel>
 #include <QTextEdit>
+#include <QTabWidget>
+#include <QLineEdit>
+#include <QListWidget>
+#include <QPushButton>
+#include <QSplitter>
+#include <QLabel>
+#include <QHBoxLayout>
+#include <QVBoxLayout>
+#include <QSet>
+#include <QColor>
+#include <QPalette>
+#include <QStringList>
 #include <algorithm>
 
 MainWindow::MainWindow(QWidget *parent)
@@ -20,6 +32,17 @@ MainWindow::MainWindow(QWidget *parent)
     ui->setupUi(this);
     ui->horizontalLayout_2->setStretch(0, 1);
     ui->horizontalLayout_2->setStretch(1, 1);
+
+    // Wrap the designer UI (food management) into a tab and put the
+    // "Find foods" tab (main function) first.
+    QWidget *manageTab = takeCentralWidget();
+    tabs = new QTabWidget(this);
+    setupFindTab();
+    tabs->addTab(findTab, "Find foods");
+    tabs->addTab(manageTab, "Manage foods");
+    tabs->setCurrentWidget(findTab);
+    setCentralWidget(tabs);
+
     if (!openDatabase())
     {
         QMessageBox::critical(this, "Database error", "Failed to open SQLite database.");
@@ -34,6 +57,215 @@ MainWindow::MainWindow(QWidget *parent)
 
     seedDataIfEmpty();
     setupModelAndView();
+
+    reloadFindIngredients();
+    connect(tabs, &QTabWidget::currentChanged, this, [this](int) {
+        if (tabs->currentWidget() == findTab)
+            reloadFindIngredients();
+    });
+}
+
+void MainWindow::setupFindTab()
+{
+    findTab = new QWidget(this);
+
+    findFilter = new QLineEdit(findTab);
+    findFilter->setPlaceholderText("Filter ingredients...");
+    findFilter->setClearButtonEnabled(true);
+
+    findIngredientList = new QListWidget(findTab);
+    findIngredientList->setSelectionMode(QAbstractItemView::NoSelection);
+
+    auto *clearButton = new QPushButton("Clear selection", findTab);
+
+    auto *leftLayout = new QVBoxLayout;
+    leftLayout->addWidget(new QLabel("Ingredients", findTab));
+    leftLayout->addWidget(findFilter);
+    leftLayout->addWidget(findIngredientList);
+    leftLayout->addWidget(clearButton);
+
+    findFoodList = new QListWidget(findTab);
+    findFoodList->setSelectionMode(QAbstractItemView::SingleSelection);
+    findFoodList->setStyleSheet(
+        "QListWidget::item:selected { background-color: #add8ff; color: black; }"
+        "QListWidget::item:selected:!active { background-color: #cce9ff; }");
+
+    findRecipeView = new QTextEdit(findTab);
+    findRecipeView->setReadOnly(true);
+
+    auto *foodsBox = new QWidget(findTab);
+    auto *foodsLayout = new QVBoxLayout(foodsBox);
+    foodsLayout->setContentsMargins(0, 0, 0, 0);
+    foodsLayout->addWidget(new QLabel("Matching foods", foodsBox));
+    foodsLayout->addWidget(findFoodList);
+
+    auto *rightSplitter = new QSplitter(Qt::Vertical, findTab);
+    rightSplitter->addWidget(foodsBox);
+    rightSplitter->addWidget(findRecipeView);
+    rightSplitter->setStretchFactor(0, 1);
+    rightSplitter->setStretchFactor(1, 1);
+
+    auto *mainLayout = new QHBoxLayout(findTab);
+    mainLayout->addLayout(leftLayout, 1);
+    mainLayout->addWidget(rightSplitter, 2);
+
+    connect(findFilter, &QLineEdit::textChanged, this, [this](const QString &text) {
+        for (int i = 0; i < findIngredientList->count(); ++i)
+        {
+            QListWidgetItem *item = findIngredientList->item(i);
+            item->setHidden(!item->text().contains(text, Qt::CaseInsensitive));
+        }
+    });
+
+    connect(findIngredientList, &QListWidget::itemChanged, this, [this](QListWidgetItem *) {
+        if (!updatingFindIngredients)
+            updateMatchingFoods();
+    });
+
+    connect(clearButton, &QPushButton::clicked, this, [this]() {
+        updatingFindIngredients = true;
+        for (int i = 0; i < findIngredientList->count(); ++i)
+            findIngredientList->item(i)->setCheckState(Qt::Unchecked);
+        updatingFindIngredients = false;
+        updateMatchingFoods();
+    });
+
+    connect(findFoodList, &QListWidget::currentItemChanged, this,
+            [this](QListWidgetItem *, QListWidgetItem *) { showSelectedFoodRecipe(); });
+}
+
+void MainWindow::reloadFindIngredients()
+{
+    if (!findIngredientList || !db.isOpen())
+        return;
+
+    // Preserve the current selection across reloads.
+    QSet<int> checkedIds;
+    for (int i = 0; i < findIngredientList->count(); ++i)
+    {
+        const QListWidgetItem *item = findIngredientList->item(i);
+        if (item->checkState() == Qt::Checked)
+            checkedIds.insert(item->data(Qt::UserRole).toInt());
+    }
+
+    updatingFindIngredients = true;
+    findIngredientList->clear();
+
+    QSqlQuery query(db);
+    query.exec(
+        "SELECT DISTINCT i.ingredient_id, i.name "
+        "FROM ingredients i "
+        "JOIN food_ingredients fi ON fi.ingredient_id = i.ingredient_id "
+        "ORDER BY i.name COLLATE NOCASE;");
+    const QString filter = findFilter->text();
+    while (query.next())
+    {
+        const int id = query.value(0).toInt();
+        auto *item = new QListWidgetItem(query.value(1).toString(), findIngredientList);
+        item->setData(Qt::UserRole, id);
+        item->setFlags(Qt::ItemIsEnabled | Qt::ItemIsUserCheckable);
+        item->setCheckState(checkedIds.contains(id) ? Qt::Checked : Qt::Unchecked);
+        item->setHidden(!item->text().contains(filter, Qt::CaseInsensitive));
+    }
+    updatingFindIngredients = false;
+
+    updateMatchingFoods();
+}
+
+void MainWindow::updateMatchingFoods()
+{
+    if (!findFoodList)
+        return;
+
+    const int previousFoodId = findFoodList->currentItem()
+            ? findFoodList->currentItem()->data(Qt::UserRole).toInt()
+            : -1;
+
+    QStringList selectedIds;
+    for (int i = 0; i < findIngredientList->count(); ++i)
+    {
+        const QListWidgetItem *item = findIngredientList->item(i);
+        if (item->checkState() == Qt::Checked)
+            selectedIds << QString::number(item->data(Qt::UserRole).toInt());
+    }
+
+    findFoodList->blockSignals(true);
+    findFoodList->clear();
+
+    if (!selectedIds.isEmpty())
+    {
+        // Show every food that uses at least one selected ingredient.
+        // Foods whose ingredients are all selected come first in normal text;
+        // the rest are dimmed and list the missing ingredients in a tooltip.
+        // The ids are integers produced by this code, so inlining them is safe.
+        const QString idList = selectedIds.join(',');
+        QSqlQuery query(db);
+        query.exec(QStringLiteral(
+                       "SELECT f.food_id, f.name, "
+                       "  SUM(fi.ingredient_id IN (%1)) = COUNT(*) AS complete, "
+                       "  GROUP_CONCAT(CASE WHEN fi.ingredient_id NOT IN (%1) "
+                       "                    THEN i.name END, ', ') AS missing "
+                       "FROM foods f "
+                       "JOIN food_ingredients fi ON fi.food_id = f.food_id "
+                       "JOIN ingredients i ON i.ingredient_id = fi.ingredient_id "
+                       "GROUP BY f.food_id "
+                       "HAVING SUM(fi.ingredient_id IN (%1)) > 0 "
+                       "ORDER BY complete DESC, f.name COLLATE NOCASE;")
+                       .arg(idList));
+        const QColor dimmed = findFoodList->palette().color(QPalette::Disabled, QPalette::Text);
+        while (query.next())
+        {
+            auto *item = new QListWidgetItem(query.value(1).toString(), findFoodList);
+            item->setData(Qt::UserRole, query.value(0).toInt());
+            if (!query.value(2).toBool())
+            {
+                item->setForeground(dimmed);
+                item->setToolTip("Missing: " + query.value(3).toString());
+            }
+            if (query.value(0).toInt() == previousFoodId)
+                findFoodList->setCurrentItem(item);
+        }
+    }
+    findFoodList->blockSignals(false);
+
+    showSelectedFoodRecipe();
+}
+
+void MainWindow::showSelectedFoodRecipe()
+{
+    const QListWidgetItem *item = findFoodList->currentItem();
+    if (!item)
+    {
+        findRecipeView->clear();
+        return;
+    }
+
+    const int foodId = item->data(Qt::UserRole).toInt();
+    QString text = item->text() + "\n\nIngredients:\n";
+
+    QSqlQuery query(db);
+    query.prepare(
+        "SELECT i.name, fi.amount "
+        "FROM food_ingredients fi "
+        "JOIN ingredients i ON i.ingredient_id = fi.ingredient_id "
+        "WHERE fi.food_id = :id "
+        "ORDER BY i.name COLLATE NOCASE;");
+    query.bindValue(":id", foodId);
+    query.exec();
+    while (query.next())
+    {
+        const QString amount = query.value(1).toString();
+        text += "  - " + query.value(0).toString()
+                + (amount.isEmpty() ? QString() : "  (" + amount + ")") + "\n";
+    }
+
+    query.prepare("SELECT recipe FROM foods WHERE food_id = :id;");
+    query.bindValue(":id", foodId);
+    query.exec();
+    const QString recipe = query.next() ? query.value(0).toString() : QString();
+    text += "\nRecipe:\n" + (recipe.isEmpty() ? QStringLiteral("(no recipe)") : recipe);
+
+    findRecipeView->setPlainText(text);
 }
 
 MainWindow::~MainWindow()
@@ -90,7 +322,7 @@ void MainWindow::seedDataIfEmpty()
         return;
 
     addItem("Tortilla", "Tortilla lettuja", "");
-    addItem("Tortilla", "Jauhelihaa", "400 g");
+    addItem("Tortilla", "Jauheliha", "400 g");
     addItem("Tortilla", "Valkosipuli", "1 kynsi");
     addItem("Tortilla", "Tomaatti", "");
     addItem("Tortilla", "Kurkku", "");

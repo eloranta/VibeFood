@@ -6,6 +6,11 @@ VibeFood is a single-window desktop application for keeping a personal collectio
 foods (dishes), the ingredients each food needs, and a free-text recipe per food.
 Data is stored locally in an SQLite database. The seed data is in Finnish.
 
+**Main function:** the user sees a list of all ingredients, selects the ones they have,
+and the app shows the foods that can be made with them, together with their recipes
+(see section 3.2). Maintaining foods, ingredients and recipes is a secondary function
+(section 3.3).
+
 | Item        | Value                                   |
 |-------------|-----------------------------------------|
 | Platform    | Desktop (Windows, Linux, macOS via Qt)  |
@@ -81,7 +86,79 @@ Seeding uses `INSERT OR IGNORE`, so repeated names are reused rather than duplic
 ### 3.1 Main window
 
 - Title: **VibeFood**, default size 800 × 630.
-- Layout:
+- The window has two tabs:
+  1. **Find foods** (default tab, shown at startup) — the main function, section 3.2.
+  2. **Manage foods** — editing foods, ingredients and recipes, section 3.3.
+
+### 3.2 Find foods tab (main function)
+
+Layout:
+
+```
++----------------------+--------------------------------------------+
+| Ingredients          | Matching foods                             |
+| [filter...........]  |  Food                                      |
+| [x] Jauheliha        |  Hampurilainen                             |
+| [ ] Lohi             |  Makaronilaatikko                          |
+| [x] Maito            |                                            |
+| [x] Muna             +--------------------------------------------+
+| ...                  | Recipe of the selected food (read-only)    |
+| [Clear selection]    | Ingredients: ...                           |
++----------------------+--------------------------------------------+
+```
+
+**Ingredient list**
+- Shows **all** ingredients from the `ingredients` table that are used by at least one
+  food, sorted alphabetically.
+- Each ingredient has a checkbox; the user can select any number of them (zero, one or
+  more).
+- A filter text field above the list narrows the visible ingredients by name
+  (case-insensitive substring). Filtering does not change which ingredients are selected.
+- A **Clear selection** button unchecks all ingredients.
+
+**Matching foods list**
+- Updates immediately whenever the ingredient selection changes.
+- Every food that uses **at least one** selected ingredient is shown.
+- **Complete** foods — all ingredients linked to the food are selected
+  (food ingredients ⊆ selected ingredients) — are shown in normal text.
+- **Partial** foods — some of their ingredients are not selected — are shown dimmed
+  (the palette's disabled text color). Their tooltip lists the missing ingredients,
+  e.g. `Missing: Peruna, Porkkana`.
+- Complete foods are listed first, then partial foods; each group is sorted
+  alphabetically (case-insensitive) by food name.
+- Foods with no ingredients are never shown.
+- With no ingredients selected the list is empty.
+
+Reference query (`:selected` = the selected ingredient ids):
+
+```sql
+SELECT f.food_id, f.name,
+       SUM(fi.ingredient_id IN (:selected)) = COUNT(*) AS complete,
+       GROUP_CONCAT(CASE WHEN fi.ingredient_id NOT IN (:selected)
+                         THEN i.name END, ', ') AS missing
+FROM foods f
+JOIN food_ingredients fi ON fi.food_id = f.food_id
+JOIN ingredients i ON i.ingredient_id = fi.ingredient_id
+GROUP BY f.food_id
+HAVING SUM(fi.ingredient_id IN (:selected)) > 0
+ORDER BY complete DESC, f.name COLLATE NOCASE;
+```
+
+**Recipe panel**
+- Selecting a food in the matching list shows its ingredients (with amounts) and its
+  recipe text, read-only.
+- If the selected food disappears from the list after the ingredient selection changes,
+  the panel is cleared.
+
+**Data refresh**
+- Changes made in the **Manage foods** tab (new/renamed/deleted foods or ingredients,
+  edited recipes) are reflected in this tab when it is shown again.
+
+### 3.3 Manage foods tab
+
+The original editing UI from `mainwindow.ui` (sections 3.3.1–3.3.3 below and section 4).
+
+Layout:
 
 ```
 +---------------------------------+---------------------------------+
@@ -97,7 +174,7 @@ Seeding uses `INSERT OR IGNORE`, so repeated names are reused rather than duplic
 - The upper two panels share the width equally (stretch 1:1).
 - Menu bar and status bar exist but are empty.
 
-### 3.2 Foods panel (`foodView`)
+#### 3.3.1 Foods panel (`foodView`)
 
 - Shows the `foods` table: columns `food_id` and **Food**; the recipe column is hidden.
 - Sorted by food name ascending by default; the user can sort by clicking headers.
@@ -106,7 +183,7 @@ Seeding uses `INSERT OR IGNORE`, so repeated names are reused rather than duplic
 - The first row is selected at startup.
 - Food names are editable in place; changes are saved immediately (`OnFieldChange`).
 
-### 3.3 Ingredients panel (`ingredientView`)
+#### 3.3.2 Ingredients panel (`ingredientView`)
 
 - Shows rows of `food_view` filtered to the currently selected food.
 - Visible columns: `food_id`, **Ingredient**, **Amount** (`food_name` hidden).
@@ -115,7 +192,7 @@ Seeding uses `INSERT OR IGNORE`, so repeated names are reused rather than duplic
   `update_food_view` trigger.
 - If no food is selected, the filter is cleared and all food/ingredient rows are shown.
 
-### 3.4 Recipe editor (`textEdit`)
+#### 3.3.3 Recipe editor (`textEdit`)
 
 - Plain-text editor showing the `recipe` of the selected food.
 - Every edit is saved immediately to `foods.recipe` of the selected food.
